@@ -14,6 +14,7 @@
   --warn-weak: #fdf3e6;
   --radius: 10px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --shadow-pop: 0 12px 28px -8px rgba(16, 24, 40, 0.28), 0 2px 6px rgba(16, 24, 40, 0.08);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Portal surface / semantic tokens (theme-aware; dark overrides below). */
@@ -28,6 +29,10 @@
   --purple-text: #7e22ce;
   --gray-text: #4b5563;
   --dot-off: #d1d5db;
+  /* Two quiet machine states: 已关闭 (reachable, dsh off) reads stronger than
+     离线 (nothing reachable), in both themes. */
+  --state-idle: #94a3b8;
+  --state-offline: #d1d5db;
   --login-card-bg: rgba(255, 255, 255, 0.96);
   --login-card-border: rgba(226, 232, 240, 0.9);
   --login-input-bg: #f9fafc;
@@ -98,7 +103,10 @@
     --purple-text: #d8b4fe;
     --gray-text: #cfd3d6;
     --dot-off: #6b7280;
+    --state-idle: #7c828b;
+    --state-offline: #4b4f57;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-pop: 0 14px 32px -10px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.4);
     --login-card-bg: rgba(35, 35, 37, 0.96);
     --login-card-border: rgba(255, 255, 255, 0.1);
     --login-input-bg: #1b1b1c;
@@ -1209,7 +1217,8 @@ h3 {
   background: var(--dsh-frame);
 }
 
-/* machines: search/filter toolbar */
+/* ---- machines: toolbar -------------------------------------------------------- */
+
 .machines-toolbar {
   display: flex;
   align-items: center;
@@ -1224,19 +1233,662 @@ h3 {
   min-width: 0;
 }
 
-.machines-toolbar .input {
+.machines-search {
+  position: relative;
+  display: flex;
+  align-items: center;
   flex: 1;
+  min-width: 0;
+}
+
+.machines-search__icon {
+  position: absolute;
+  left: 10px;
+  display: flex;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.machines-search .input {
+  width: 100%;
+  padding-left: 32px;
+  padding-right: 30px;
+}
+
+.machines-search__clear {
+  position: absolute;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.machines-search__clear:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+/* Second toolbar line: approval chips (with counts) + the refresh heartbeat. */
+.machines-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.machines-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.chip:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.chip--active {
+  background: var(--primary-weak);
+  border-color: var(--primary);
+  color: var(--blue-text);
+  font-weight: 600;
+}
+
+.chip__count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip--active .chip__count {
+  background: var(--surface);
+  color: var(--blue-text);
+}
+
+.machines-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.machines-updated__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.machines-updated__dot--busy {
+  animation: state-pulse 1s ease-in-out infinite;
+}
+
+/* Fleet pulse: proportion bar + legend that doubles as the runtime filter. */
+.machines-pulse {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.machines-pulse__keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pulse-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.pulse-key:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.pulse-key__dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--key-color);
+}
+
+.pulse-key__count {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pulse-key--ok {
+  --key-color: var(--ok);
+}
+.pulse-key--warn {
+  --key-color: var(--warn);
+}
+.pulse-key--idle {
+  --key-color: var(--state-idle);
+}
+.pulse-key--offline {
+  --key-color: var(--state-offline);
+}
+
+.pulse-key--active {
+  border-color: var(--key-color);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.pulse-bar {
+  display: flex;
+  flex: 1;
+  min-width: 160px;
+  height: 8px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+
+.pulse-bar__seg {
+  flex-basis: 0;
+  height: 100%;
+  border-radius: 999px;
+  transition: flex-grow 0.3s ease;
+}
+
+.pulse-bar__seg--ok {
+  background: var(--ok);
+}
+.pulse-bar__seg--warn {
+  background: var(--warn);
+}
+.pulse-bar__seg--idle {
+  background: var(--state-idle);
+}
+.pulse-bar__seg--offline {
+  background: var(--state-offline);
+}
+
+.machines-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger-weak);
+  color: var(--danger-text);
+  font-size: 13.5px;
+}
+
+/* ---- machines: card grid ------------------------------------------------------ */
+/* One card component for every viewport: a responsive grid on desktop, a single
+   column on phones. Cards stretch to the row's height so the action footers line
+   up across a row. */
+
+.machines-grid {
+  display: grid;
+  /* min(320px, 100%) keeps the track from exceeding a very narrow viewport. */
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 14px;
+}
+
+.machine-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* A grid item's automatic minimum is its min-content, and the nowrap machine
+     name makes that huge — without this the card overflows its track (and the
+     main area clips it) instead of ellipsizing. */
+  min-width: 0;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+/* Tone rail: the state colour is readable at a glance down the whole grid. */
+.machine-card::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  bottom: -1px;
+  width: 4px;
+  border-radius: var(--radius) 0 0 var(--radius);
+  background: var(--state-color);
+}
+
+.machine-card:hover {
+  border-color: var(--state-color);
+  box-shadow: var(--shadow-pop);
+}
+
+.machine-card--ok {
+  --state-color: var(--ok);
+  --state-weak: var(--ok-weak);
+  --state-text: var(--ok-text);
+}
+
+.machine-card--warn {
+  --state-color: var(--warn);
+  --state-weak: var(--warn-weak);
+  --state-text: var(--warn-text);
+}
+
+.machine-card--bad {
+  --state-color: var(--danger);
+  --state-weak: var(--danger-weak);
+  --state-text: var(--danger-text);
+}
+
+.machine-card--idle {
+  --state-color: var(--state-idle);
+  --state-weak: var(--surface-raised);
+  --state-text: var(--gray-text);
+}
+
+.machine-card--offline {
+  --state-color: var(--state-offline);
+  --state-weak: var(--surface-raised);
+  --state-text: var(--muted);
+}
+
+.machine-card__progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  overflow: hidden;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.machine-card__progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: var(--primary);
+  animation: indeterminate 1.1s ease-in-out infinite;
+}
+
+.machine-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.machine-card__ident {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.machine-card__name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.machine-card__id {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 1px 4px;
+  margin-left: -4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.machine-card__id:hover {
+  background: var(--surface-raised);
+  color: var(--primary);
+}
+
+.machine-card__state {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--state-weak);
+}
+
+.machine-card__state-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--state-text);
+}
+
+.machine-card__state-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--state-color);
+}
+
+.machine-card__state-dot--pulse {
+  animation: state-pulse 1.2s ease-in-out infinite;
+}
+
+.machine-card__hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.machine-card__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.link-pill__dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--dot-off);
+}
+
+.link-pill__value {
+  font-weight: 600;
+}
+
+.link-pill--ok {
+  border-color: transparent;
+  background: var(--ok-weak);
+  color: var(--ok-text);
+}
+
+.link-pill--ok .link-pill__dot {
+  background: var(--ok);
+}
+
+.link-pill--warn {
+  border-color: transparent;
+  background: var(--warn-weak);
+  color: var(--warn-text);
+}
+
+.link-pill--warn .link-pill__dot {
+  background: var(--warn);
+}
+
+.machine-card__meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 12px;
+  margin: 0;
+}
+
+.machine-card__meta > div {
+  min-width: 0;
+}
+
+.machine-card__meta dt {
+  color: var(--muted);
+  font-size: 11.5px;
+  letter-spacing: 0.2px;
+}
+
+.machine-card__meta dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.machine-card__meta dd.mono {
+  font-size: 12.5px;
+}
+
+.machine-card__meta dd.is-stale {
+  color: var(--muted);
+}
+
+.machine-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.machine-card__actions .btn {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.machine-card__actions-gap {
+  flex: 1;
+}
+
+.machine-card__noaction {
+  font-size: 12.5px;
+}
+
+/* Overflow menu for the rare/destructive actions. Opens leftwards from the
+   trigger so it never runs past the right edge of the scrolling main area. */
+.machine-menu {
+  position: relative;
+}
+
+.machine-menu__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.machine-menu__trigger:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.machine-menu__list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 148px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.machine-menu__item {
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.machine-menu__item:hover {
+  background: var(--surface-raised);
+}
+
+.machine-menu__item--danger {
+  color: var(--danger-text);
+}
+
+.machine-menu__item--danger:hover {
+  background: var(--danger-weak);
+}
+
+/* Loading placeholders keep the grid's rhythm instead of a lone spinner. */
+.machine-card--skeleton {
+  pointer-events: none;
+}
+
+.machine-card--skeleton::before {
+  background: var(--border);
+}
+
+.machine-card--skeleton:hover {
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+}
+
+.sk {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-raised) 25%, var(--surface-2) 37%, var(--surface-raised) 63%);
+  background-size: 400% 100%;
+  animation: sk-shimmer 1.4s ease infinite;
+}
+
+@keyframes sk-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+@keyframes state-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(380%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk,
+  .machine-card__progress::after,
+  .machine-card__state-dot--pulse,
+  .machines-updated__dot--busy {
+    animation: none;
+  }
+
+  .machine-card {
+    transition: none;
+  }
 }
 
 /* ---- mobile nav controls (hidden on desktop) ---------------------------------- */
 
 .sidebar__close,
 .hamburger {
-  display: none;
-}
-
-/* machine cards are the mobile alternative to the table — hidden on desktop */
-.machines-cards {
   display: none;
 }
 
@@ -1439,66 +2091,10 @@ h3 {
     flex-wrap: wrap;
   }
 
-  /* machines: switch from table to stacked cards */
-  .machines-table {
-    display: none;
-  }
-
-  .machines-cards {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .machine-card {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 14px;
-    background: var(--surface);
-    box-shadow: var(--shadow);
-  }
-
-  .machine-card__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .machine-card__title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .machine-card__title strong {
-    font-size: 15px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .machine-card__meta {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    font-size: 13px;
-    color: var(--muted);
-  }
-
-  .machine-card__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .machine-card__actions .btn {
-    flex: 1 1 auto;
-    justify-content: center;
+  /* machines: the card grid reflows by itself (auto-fill tracks); only the
+     toolbar's second line needs to stop pushing the refresh note around. */
+  .machines-filters {
+    align-items: flex-start;
   }
 
   /* audit: switch from the wide 5-column table to stacked event cards */
@@ -1759,6 +2355,23 @@ h3 {
   .machines-toolbar .select {
     flex: none;
     width: 100%;
+  }
+
+  /* machines: one card per row, with roomy tap targets in the action footer.
+     minmax(0,…) — a bare 1fr takes its minimum from the longest machine name. */
+  .machines-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .machine-card__actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 40px;
+  }
+
+  .machine-menu__trigger {
+    height: 40px;
+    width: 40px;
   }
 
   /* audit: roomy action buttons (export/refresh) with full-width tap targets */
