@@ -75,6 +75,55 @@ check(customStart.scripts.start === 'nohup dsh web --no-open --port {port} &', '
 const winLegacy = normalizeDaemonConfig({ scripts: { start: 'nohup dsh web --port {port} >/dev/null 2>&1 &' } }, 'win32')
 check(winLegacy.scripts.start.includes('nohup dsh web'), 'the POSIX upgrade is not applied on Windows')
 
+// Windows scripts up to 0.2.5 stored the helper path of whichever plugin copy
+// saved the card. A second copy (link:, a cleaned pnpm store dir) then left
+// every start/stop/status pointing at a script that no longer exists; on one
+// machine that cost several fix rounds. Such a path is upgraded on read — but
+// only to a path that is actually there.
+{
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const prevHome = process.env.DSH_HOME
+  const home = mkdtempSync(join(tmpdir(), 'dshgw-winhome-'))
+  const helper = join(home, 'profiles', 'web', 'node_modules', '@januory', 'dsh-gateway-agent', 'service', 'dsh-lifecycle.ps1')
+  mkdirSync(join(home, 'profiles', 'web', 'node_modules', '@januory', 'dsh-gateway-agent', 'service'), { recursive: true })
+  writeFileSync(helper, '')
+  // Built with join() so the backslashes never pass through an editor that may
+  // halve them (and the test cannot pass for the wrong reason).
+  const old = (action) =>
+    `powershell -NoProfile -ExecutionPolicy Bypass -File "${join('E:', 'other copy', 'service', 'dsh-lifecycle.ps1')}" ${action} {port}`
+  process.env.DSH_HOME = home
+  // The stable path is read back from the same module, so this test never
+  // depends on how a literal with backslashes survives an edit.
+  const { windowsHelperPath } = await import('../src/daemon-config.js')
+  const stable = windowsHelperPath(home)
+  try {
+    const upgraded = normalizeDaemonConfig(
+      { scripts: { start: old('start'), stop: old('stop'), status: old('status') } },
+      'win32',
+    )
+    for (const key of ['start', 'stop', 'status']) {
+      check(upgraded.scripts[key].includes('dsh-lifecycle.ps1') && upgraded.scripts[key].endsWith(`${key} {port}`),
+        `a stale Windows helper path is upgraded for ${key}`)
+      check(upgraded.scripts[key].includes(stable), `the upgraded ${key} path is the stable profile one`)
+    }
+    check(defaultScripts('win32').status === `powershell -NoProfile -ExecutionPolicy Bypass -File "${stable}" status {port}`,
+      'the Windows default points at the stable profile helper')
+    // No helper in the profile: leave the stored script alone rather than point
+    // at a path that does not exist.
+    rmSync(join(home, 'profiles'), { recursive: true, force: true })
+    const kept = normalizeDaemonConfig({ scripts: { start: old('start') } }, 'win32')
+    check(kept.scripts.start === old('start'), 'a stale helper path is kept when no helper exists to point at')
+    // An operator's own script is not a default and is never touched.
+    const custom = normalizeDaemonConfig({ scripts: { start: 'taskkill /F /PID 1234' } }, 'win32')
+    check(custom.scripts.start === 'taskkill /F /PID 1234', 'a custom Windows script is preserved')
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
 // ---- round trip -------------------------------------------------------------
 {
   const dir = scratch()

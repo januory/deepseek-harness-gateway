@@ -26,8 +26,10 @@
 
 [CmdletBinding()]
 param(
+  # No ValidateSet: an action outside the set is a CALLER bug, and a binding
+  # rejection is a PowerShell parameter error that exits 1 with no message the
+  # supervisor can show. Validate below, on an ASCII line instead.
   [Parameter(Mandatory = $true, Position = 0)]
-  [ValidateSet('status', 'stop', 'start')]
   [string]$Action,
 
   [Parameter(Position = 1)]
@@ -51,6 +53,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+if ($Action -notin @('status', 'stop', 'start')) {
+  Write-Host "dsh: unknown action '$Action' (expected status, stop or start)"
+  exit 2
+}
+
 # Validate the port up front: it is interpolated into a command line and into a
 # VBScript string literal below, so a hand-edited daemon.json must not be able to
 # inject either.
@@ -60,6 +67,25 @@ if (-not [int]::TryParse($Port, [ref]$PortNumber) -or $PortNumber -lt 1 -or $Por
   exit 2
 }
 $Port = [string]$PortNumber
+
+# node.exe for the checkout fallback below.
+$nodeExe = (Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
+  Select-Object -First 1).Source
+$nodeExeFound = [bool]$nodeExe
+
+# The checkout entry, if the current directory is one. Relative to the current
+# directory, so the same rule finds a pnpm workspace or a link: install too.
+$CheckoutEntry = $null
+$CheckoutMode = $null
+if ($nodeExeFound) {
+  if (Test-Path -LiteralPath '.\apps\cli\src\bin.ts') {
+    $CheckoutEntry = (Resolve-Path -LiteralPath '.\apps\cli\src\bin.ts').Path
+    $CheckoutMode = 'tsx'
+  } elseif (Test-Path -LiteralPath '.\apps\cli\lib\bin.js') {
+    $CheckoutEntry = (Resolve-Path -LiteralPath '.\apps\cli\lib\bin.js').Path
+    $CheckoutMode = 'lib'
+  }
+}
 
 # Keep every MESSAGE in this file ASCII. The supervisor captures this script's
 # stdout through a pipe and decodes it as UTF-8, while Windows PowerShell 5.1
@@ -163,40 +189,30 @@ switch ($Action) {
       Write-Host 'dsh: already running'
       exit 0
     }
-    # What to launch: `dsh` from PATH, or the source checkout in the current
-    # directory (child.cwd, or the directory the plugin launched the supervisor
-    # from). A checkout has no dsh.exe; its entry needs node + tsx, exactly like
-    # the POSIX helper.
-    $nodeExe = (Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
-      Select-Object -First 1).Source
-    $checkoutEntry = $null
-    $checkoutMode = $null
-    if (-not (Get-Command dsh -ErrorAction SilentlyContinue)) {
-      if ($nodeExe) {
-        if (Test-Path -LiteralPath '.\apps\cli\src\bin.ts') {
-          $checkoutEntry = (Resolve-Path -LiteralPath '.\apps\cli\src\bin.ts').Path
-          $checkoutMode = 'tsx'
-        } elseif (Test-Path -LiteralPath '.\apps\cli\lib\bin.js') {
-          $checkoutEntry = (Resolve-Path -LiteralPath '.\apps\cli\lib\bin.js').Path
-          $checkoutMode = 'lib'
-        }
-      }
-      if (-not $checkoutEntry) {
-        Write-Host 'dsh: neither "dsh" on PATH nor a checkout in the current directory'
-        Write-Host 'dsh: put dsh on PATH, set scripts.start to the full command, or set child.cwd to the checkout root'
-        exit 1
-      }
-    }
-    if ($checkoutEntry) {
-      $command = if ($checkoutMode -eq 'tsx') {
-        "`"$nodeExe`" --import tsx/esm `"$checkoutEntry`" web --no-open --port $Port"
+    # What to launch, in this order:
+    #   1. a checkout in the current directory (child.cwd);
+    #   2. `dsh` from PATH.
+    # The checkout FIRST: a PATH `dsh` resolves from its own install directory,
+    # never the current one, so with a checkout present it would start THAT
+    # dsh's own default profile instead of the checkout's web profile. The
+    # checkout is what `pnpm dsh web` runs on a dev machine, so this is also
+    # what keeps a portal start identical to the manual one.
+    # A checkout has no dsh.exe; its entry needs node + tsx, exactly like the
+    # POSIX helper.
+    if ($CheckoutEntry) {
+      $command = if ($CheckoutMode -eq 'tsx') {
+        "`"$nodeExe`" --import tsx/esm `"$CheckoutEntry`" web --no-open --port $Port"
       } else {
-        "`"$nodeExe`" `"$checkoutEntry`" web --no-open --port $Port"
+        "`"$nodeExe`" `"$CheckoutEntry`" web --no-open --port $Port"
       }
-      Write-Host "dsh: starting (checkout: $checkoutEntry)"
-    } else {
+      Write-Host "dsh: starting (checkout: $CheckoutEntry)"
+    } elseif (Get-Command dsh -ErrorAction SilentlyContinue) {
       $command = "cmd /c dsh web --no-open --port $Port"
       Write-Host "dsh: starting (dsh web --no-open --port $Port)"
+    } else {
+      Write-Host 'dsh: no checkout in the current directory and no "dsh" on PATH'
+      Write-Host 'dsh: set child.cwd to the checkout root, or put dsh on PATH'
+      exit 1
     }
     # Start dsh OUTSIDE this process tree, through the WMI service. Windows Task
     # Scheduler runs a task's action inside a job object and kills that whole tree
