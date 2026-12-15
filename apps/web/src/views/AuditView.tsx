@@ -151,7 +151,9 @@ export function AuditView({ me }: { me: PublicUser }) {
                 </tbody>
               </table>
             </div>
-            {/* Phones/tablets: one stacked card per event (mirrors machines-cards). */}
+            {/* Phones/tablets: one stacked card per event. The machine catalog no
+                longer has a separate mobile list — it renders one card at every
+                width — so this is the last table-plus-cards pair in the portal. */}
             <div className="audit-cards">
               {events.map((e, i) => (
                 <div className="audit-card" key={`c-${e.ts}:${i}`}>
