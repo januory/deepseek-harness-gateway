@@ -43,6 +43,7 @@ function codeOf(src) {
     .join('\n')
 }
 const shCode = codeOf(shSrc)
+const psCode = codeOf(psSrc)
 const taskCode = codeOf(taskSrc)
 
 // ---- POSIX helper: static guarantees ----------------------------------------
@@ -116,18 +117,37 @@ async function stopRoundTrip() {
   }
 }
 
-// ---- Windows helper: no visible console, no browser -------------------------
-check(psSrc.includes('wscript.exe') && psSrc.includes('start-dsh-hidden.vbs'), 'Windows start goes through the windowless wscript host')
+// ---- Windows helper: outside the task job, no script host, no browser -------
+// dsh must be created outside the supervisor's process tree (a scheduled task's
+// job object would kill it with the supervisor), which is what Win32_Process.Create
+// gives. It must NOT be routed through a script host: a wscript/cscript/powershell
+// started from a WMI-created process is denied on a machine measured here, which
+// made `start` report success while nothing ever ran.
+check(psCode.includes('Invoke-CimMethod -ClassName Win32_Process -MethodName Create'), 'Windows start creates dsh through the WMI service')
+check(!psCode.includes('wscript.exe'), 'Windows start does not route through wscript.exe')
+check(!psCode.includes('start-dsh-hidden.vbs'), 'Windows start does not generate a VBScript launcher')
+// A console command created straight by WMI gets a visible console window on a
+// machine measured here, and `cmd /c start /min` only minimises it (which can
+// still come back). dsh is therefore started by a short-lived node launcher that
+// spawns it with windowsHide, which suppresses the console entirely.
+check(psCode.includes('start-dsh.js'), 'Windows start writes a node launcher')
+check(psCode.includes('windowsHide'), 'the launcher spawns dsh with windowsHide so no console window shows')
+check(psCode.includes('detached'), 'the launcher spawns dsh detached so it outlives the launcher')
+check(psCode.includes('start /min'), 'the launcher itself is created minimized')
 // Every dsh start path we ship must suppress the default-browser handoff. The
 // gateway server itself has no browser code; `dsh web` is what opens one.
 const clientSrc = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
 check(clientSrc.includes('dsh web --no-open --port {port}'), 'the child-command placeholder passes --no-open')
 check(!/placeholder: 'dsh web --port \{port\}'/.test(clientSrc), 'no shipped dsh start hint omits --no-open')
-check(psSrc.includes(', 0, False'), 'Windows launcher uses window style 0 (hidden)')
 check(psSrc.includes('--no-open'), 'Windows start suppresses the browser handoff')
 check(psSrc.includes('apps\\cli\\src\\bin.ts'), 'Windows start can fall back to a source checkout')
-check(psSrc.includes('--import tsx/esm'), 'the Windows checkout fallback mirrors the dev launch command')
-check(!/CommandLine\s*=\s*"cmd \/c dsh web/.test(psSrc), 'Windows never hands a bare `cmd /c dsh web` to WMI (that allocates a visible console)')
+check(psCode.includes("'--import'") && psCode.includes("'tsx/esm'"), 'the Windows checkout fallback mirrors the dev launch command')
+// A PATH `dsh` resolves from its own install directory, never the checkout's, so
+// with a checkout present it would start the wrong profile: the checkout wins.
+check(
+  psSrc.includes('if ($CheckoutEntry) {') && psSrc.indexOf('if ($CheckoutEntry) {') < psSrc.indexOf('elseif (Get-Command dsh'),
+  'the checkout is preferred over a PATH dsh',
+)
 check(taskSrc.includes('supervisor-hidden.vbs') && taskSrc.includes(', 0, True'), 'the task fallback runs through a windowless waiting launcher')
 check(!taskCode.includes('-WindowStyle Hidden'), 'the task fallback no longer flashes a PowerShell window')
 

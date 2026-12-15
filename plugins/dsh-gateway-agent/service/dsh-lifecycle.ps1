@@ -200,14 +200,17 @@ switch ($Action) {
     # A checkout has no dsh.exe; its entry needs node + tsx, exactly like the
     # POSIX helper.
     if ($CheckoutEntry) {
-      $command = if ($CheckoutMode -eq 'tsx') {
-        "`"$nodeExe`" --import tsx/esm `"$CheckoutEntry`" web --no-open --port $Port"
+      if ($CheckoutMode -eq 'tsx') {
+        $exe = $nodeExe
+        $exeArgs = @('--import', 'tsx/esm', $CheckoutEntry, 'web', '--no-open', '--port', $Port)
       } else {
-        "`"$nodeExe`" `"$CheckoutEntry`" web --no-open --port $Port"
+        $exe = $nodeExe
+        $exeArgs = @($CheckoutEntry, 'web', '--no-open', '--port', $Port)
       }
       Write-Host "dsh: starting (checkout: $CheckoutEntry)"
     } elseif (Get-Command dsh -ErrorAction SilentlyContinue) {
-      $command = "cmd /c dsh web --no-open --port $Port"
+      $exe = 'cmd.exe'
+      $exeArgs = @('/c', 'dsh', 'web', '--no-open', '--port', $Port)
       Write-Host "dsh: starting (dsh web --no-open --port $Port)"
     } else {
       Write-Host 'dsh: no checkout in the current directory and no "dsh" on PATH'
@@ -222,46 +225,50 @@ switch ($Action) {
     # must never stop dsh. Win32_Process.Create puts the new process outside the
     # job (verified on Windows 10/11, and in an S4U task session).
     #
-    # It must ALSO stay invisible. Win32_Process.Create accepts no creation flags,
-    # so a console command created directly by WMI allocates a brand-new console
-    # in the user's session: a black window that stays up for dsh's whole lifetime.
-    # wscript.exe is a GUI-subsystem host -- no console of its own -- and
-    # WScript.Shell.Run(..., 0, False) starts the command with window style 0, so
-    # no console is ever shown. In PATH mode cmd is the launcher, so a .cmd/.ps1
-    # `dsh` shim resolves; in checkout mode the command is node itself. Either way
-    # dsh stays outside the task's job because wscript was created outside it.
-    # --no-open also keeps the default browser from popping up on the machine.
-    $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
-    $vbs = $null
-    try {
-      $dataDir = if ($env:DSH_HOME) {
-        Join-Path $env:DSH_HOME 'dsh-gateway-agent'
-      } else {
-        Join-Path $env:USERPROFILE '.dsh\dsh-gateway-agent'
-      }
-      New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-      $vbs = Join-Path $dataDir 'start-dsh-hidden.vbs'
-      # VBScript escapes an embedded quote by doubling it. The command is ours,
-      # but escape anyway so a future change cannot break out of the string.
-      $escaped = $command.Replace('"', '""')
-      $content = "Set shell = CreateObject(`"WScript.Shell`")`r`n" +
-        "shell.Run `"$escaped`", 0, False`r`n"
-      Set-Content -LiteralPath $vbs -Value $content -Encoding ASCII
-    } catch {
-      $vbs = $null
+    # dsh is started BY A SHORT-LIVED LAUNCHER, not by WMI directly. Win32_Process
+    # .Create hands a console command a brand-new console, and on a machine
+    # measured here that console showed as a window for dsh's whole lifetime;
+    # wrapping it in `cmd /c start /min` only minimized it, and a minimized console
+    # can still come back to the foreground. The launcher instead spawns dsh
+    # through CreateProcess with windowsHide, which suppresses the console entirely
+    # -- measured: no window at all for the started process. The launcher lives a
+    # few hundred milliseconds and is itself created minimized, so nothing stays on
+    # screen.
+    #
+    # An earlier version routed the command through wscript.exe + a generated
+    # VBScript. That is a dead end on a machine measured here: a script host started
+    # from a WMI-created process is DENIED -- cscript.exe and powershell.exe launched
+    # that way fail with "Access is denied", while cmd.exe, node.exe and ordinary exes
+    # start fine (a security product's WMI / script-host protection). The
+    # indirection made `start` report success (Win32_Process.Create returned 0)
+    # while nothing ever ran: dsh stayed down and the supervisor waited out its whole
+    # readiness window for nothing.
+    $dataDir = if ($env:DSH_HOME) {
+      Join-Path $env:DSH_HOME 'dsh-gateway-agent'
+    } else {
+      Join-Path $env:USERPROFILE '.dsh\dsh-gateway-agent'
     }
-    if ($vbs -and (Test-Path -LiteralPath $wscript)) {
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    $launcher = Join-Path $dataDir 'start-dsh.js'
+    # ConvertTo-Json escapes the paths for a JS string literal (and the array for a
+    # JS array literal), so no hand-rolled quoting lives here.
+    $exeJson = $exe | ConvertTo-Json
+    $argsJson = @($exeArgs) | ConvertTo-Json -Compress
+    $cwdJson = (Get-Location).Path | ConvertTo-Json
+    $content = "const { spawn } = require('node:child_process')`r`n" +
+      "const child = spawn($exeJson, $argsJson, { detached: true, windowsHide: true, stdio: 'ignore', cwd: $cwdJson })`r`n" +
+      "child.unref()`r`n"
+    Set-Content -LiteralPath $launcher -Value $content -Encoding ASCII
+    if ($nodeExe) {
       $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine      = "`"$wscript`" //nologo `"$vbs`""
+        CommandLine      = 'cmd.exe /c start /min "" ' + '"' + $nodeExe + '" ' + '"' + $launcher + '"'
         CurrentDirectory = (Get-Location).Path
       }
     } else {
-      # Windows Server Core / hardened images can lack wscript. Starting dsh still
-      # beats not starting it; the console window is the lesser evil and is called
-      # out so it is not mistaken for a silent regression.
-      Write-Host 'dsh: wscript.exe unavailable - starting with a visible console window'
+      # No node to run the launcher with (PATH-only dsh on a machine without node):
+      # start the command directly. A minimized console is the lesser evil.
       $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine      = $command
+        CommandLine      = 'cmd.exe /c start /min "" ' + $exe + ' ' + ($exeArgs -join ' ')
         CurrentDirectory = (Get-Location).Path
       }
     }
