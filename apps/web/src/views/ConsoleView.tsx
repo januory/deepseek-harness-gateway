@@ -17,6 +17,16 @@ export function ConsoleView({ machine, onBack }: { machine: MachineView; onBack:
     return () => window.clearTimeout(pendingCollapse.current)
   }, [])
 
+  // The tab title names the machine you are in. Every portal tab otherwise reads
+  // the same, and a machine console is exactly what you keep open side by side.
+  useEffect(() => {
+    const previous = document.title
+    document.title = machine.name
+    return () => {
+      document.title = previous
+    }
+  }, [machine.name])
+
   const toggle = () => {
     // A manual toggle cancels the pending auto-collapse so it doesn't re-fire
     // after the user explicitly expands the bar.

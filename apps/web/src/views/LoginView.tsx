@@ -39,7 +39,7 @@ export function LoginView({ onLogin }: { onLogin: (u: PublicUser) => void }) {
       <form className="login-card" onSubmit={submit} noValidate>
         <div className="login-brand">
           <img className="login-brand__logo" src={whaleMark} alt="" width={64} height={64} />
-          <h1 className="login-title">deepseek-harness-gateway</h1>
+          <h1 className="login-title">DSH-Gateway</h1>
           <p className="login-sub">登录控制台</p>
         </div>
 
