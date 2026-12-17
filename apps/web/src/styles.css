@@ -41,7 +41,6 @@
   --login-input-placeholder: #98a2b8;
   --login-input-autofill: #f9fafc;
   --login-github: #5a6b85;
-  --login-foot: #a3adc2;
   --modal-overlay: rgba(17, 24, 39, 0.45);
 
   /* DSH (DeepSeek Harness) light-theme design tokens — mirror the dsh web
@@ -115,7 +114,6 @@
     --login-input-placeholder: #6b7280;
     --login-input-autofill: #1b1b1c;
     --login-github: #98a2b8;
-    --login-foot: #6b7280;
     --modal-overlay: rgba(0, 0, 0, 0.6);
 
     /* dsh chrome (left rail + in-portal console) */
@@ -917,13 +915,6 @@ h3 {
 .login-github:hover {
   color: #4d6bfe;
   background: rgba(77, 107, 254, 0.06);
-}
-
-.login-foot {
-  margin-top: 14px;
-  color: var(--login-foot);
-  font-size: 12px;
-  text-align: center;
 }
 
 /* ---- modal --------------------------------------------------------------------------------- */

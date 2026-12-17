@@ -85,9 +85,6 @@ export function LoginView({ onLogin }: { onLogin: (u: PublicUser) => void }) {
           在 GitHub 上查看源码
         </a>
       </form>
-      <div className="login-foot">
-        deepseek-harness-gateway · Deepseek-Harness 网关
-      </div>
     </div>
   )
 }
