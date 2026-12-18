@@ -194,16 +194,8 @@ export function MachineCard({ m, now, isAdmin, busy, onConsole, onApprove, onDae
         <StatusBadge status={m.status} />
       </header>
 
-      <div className="machine-card__state">
-        <div className="machine-card__state-row">
-          <span className={`machine-card__state-dot ${state.bucket === 'busy' ? 'machine-card__state-dot--pulse' : ''}`} />
-          {state.label}
-        </div>
-        <p className="machine-card__hint">{state.hint}</p>
-      </div>
-
       <div className="machine-card__links">
-        <LinkPill name="控制台链路" state={links.console} />
+        <LinkPill name="控制链路" state={links.console} />
         <LinkPill name="守护链路" state={links.supervisor} />
       </div>
 
@@ -285,7 +277,6 @@ export function MachineCardSkeleton() {
         </div>
         <span className="sk" style={{ width: 54, height: 20, borderRadius: 999 }} />
       </div>
-      <span className="sk" style={{ height: 62, borderRadius: 8 }} />
       <div className="machine-card__links">
         <span className="sk" style={{ width: 116, height: 22, borderRadius: 999 }} />
         <span className="sk" style={{ width: 110, height: 22, borderRadius: 999 }} />

@@ -483,13 +483,10 @@ export function MachinesView({ me, onOpenConsole }: { me: PublicUser; onOpenCons
                 <StatusBadge status={edit.m.status} />
               </dd>
               <dt>运行状态</dt>
-              <dd>
-                {runtimeState(edit.m).label}
-                <span className="muted"> · {runtimeState(edit.m).hint}</span>
-              </dd>
+              <dd>{edit.m.status === 'pending' || edit.m.status === 'revoked' ? '—' : runtimeState(edit.m).label}</dd>
               <dt>链路</dt>
               <dd>
-                控制台链路 {linkStates(edit.m).console.label} · 守护链路 {linkStates(edit.m).supervisor.label}
+                控制链路 {linkStates(edit.m).console.label} · 守护链路 {linkStates(edit.m).supervisor.label}
                 <span className="muted">
                   {' '}
                   · 守护服务{edit.m.daemonEnabled ? '已启用' : '未启用'}

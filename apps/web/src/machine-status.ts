@@ -46,8 +46,6 @@ export interface RuntimeState {
   tone: Tone
   /** Headline label, e.g. 运行中 / 启动中… / 离线. */
   label: string
-  /** One sentence saying what that means for the operator right now. */
-  hint: string
 }
 
 /** Attention order for the default sort: usable first, anomalies before idle. */
@@ -104,15 +102,15 @@ function transientLabel(action?: string): string {
 function transient(action?: string): RuntimeState {
   switch (action) {
     case 'start':
-      return { key: 'starting', bucket: 'busy', tone: 'warn', label: '启动中…', hint: '正在启动 dsh，插件连回网关后即可打开控制台。' }
+      return { key: 'starting', bucket: 'busy', tone: 'warn', label: '启动中…' }
     case 'stop':
-      return { key: 'stopping', bucket: 'busy', tone: 'warn', label: '关闭中…', hint: '正在关闭 dsh，正在使用该机器控制台的人会断开。' }
+      return { key: 'stopping', bucket: 'busy', tone: 'warn', label: '关闭中…' }
     case 'restart':
-      return { key: 'restarting', bucket: 'busy', tone: 'warn', label: '重启中…', hint: '正在重启 dsh，进行中的会话会短暂中断。' }
+      return { key: 'restarting', bucket: 'busy', tone: 'warn', label: '重启中…' }
     default:
       // The gateway reports `starting` with no action when its supervisor says
       // dsh is running but the console socket is still missing.
-      return { key: 'linking', bucket: 'busy', tone: 'warn', label: '等待接入…', hint: 'dsh 已运行，但插件尚未连回网关，控制台暂不可用。' }
+      return { key: 'linking', bucket: 'busy', tone: 'warn', label: '等待接入…' }
   }
 }
 
@@ -123,39 +121,29 @@ function transient(action?: string): RuntimeState {
  */
 export function runtimeState(m: MachineView): RuntimeState {
   if (m.status === 'revoked') {
-    return { key: 'revoked', bucket: 'offline', tone: 'bad', label: '已吊销', hint: '接入凭据已吊销，节点不会再连回网关；需要重新配对才能恢复。' }
+    return { key: 'revoked', bucket: 'offline', tone: 'bad', label: '已吊销' }
   }
   if (m.status === 'pending') {
-    return { key: 'pending', bucket: 'offline', tone: 'warn', label: '待批准', hint: '等待管理员批准，批准后节点才能建立连接。' }
+    return { key: 'pending', bucket: 'offline', tone: 'warn', label: '待批准' }
   }
   if (m.supervisorConnected && m.daemonState === 'starting') return transient(m.daemonAction)
   if (m.consoleConnected) {
-    return { key: 'running', bucket: 'running', tone: 'ok', label: '运行中', hint: '控制台链路已连接，可以直接打开 dsh 控制台。' }
+    return { key: 'running', bucket: 'running', tone: 'ok', label: '运行中' }
   }
   if (m.supervisorConnected) {
     switch (m.daemonState) {
       case 'running':
         return transient()
       case 'exited':
-        return { key: 'exited', bucket: 'idle', tone: 'bad', label: '已退出', hint: 'dsh 意外退出，不会自动拉起；守护进程在线，可远程「启动」。' }
+        return { key: 'exited', bucket: 'idle', tone: 'bad', label: '已退出' }
       case 'unknown':
-        return { key: 'unknown', bucket: 'idle', tone: 'warn', label: '状态未知', hint: '守护进程在线，但状态探测没有给出结果。' }
+        return { key: 'unknown', bucket: 'idle', tone: 'warn', label: '状态未知' }
       default:
-        return { key: 'stopped', bucket: 'idle', tone: 'idle', label: '已关闭', hint: 'dsh 未运行；守护进程在线，可远程「启动」。' }
+        return { key: 'stopped', bucket: 'idle', tone: 'idle', label: '已关闭' }
     }
   }
-  // No supervisor socket: the lifecycle is unverifiable, so say 离线 and move
-  // the last reported state into the explanation instead of the headline.
-  const supervised = m.daemonEnabled || m.daemonState !== ''
-  return {
-    key: 'offline',
-    bucket: 'offline',
-    tone: 'offline',
-    label: '离线',
-    hint: supervised
-      ? `守护进程未连接：无法远程启停，也无法确认 dsh 现在是否在运行（最后上报：${daemonLabel(m.daemonState, m.daemonAction)}）。`
-      : '机器未连回网关，也未接入守护进程，无法远程启动。',
-  }
+  // No supervisor socket: the lifecycle is unverifiable, so say 离线.
+  return { key: 'offline', bucket: 'offline', tone: 'offline', label: '离线' }
 }
 
 export interface LinkState {
