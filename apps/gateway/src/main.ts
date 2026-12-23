@@ -10,7 +10,7 @@ import { registerRouter } from './router.js'
 import { buildAuth, bootstrap, SESSION_COOKIE, SESSION_COOKIE_HOST } from './auth.js'
 import { isAdmin, registerControl } from './control.js'
 import { registerUpdater } from './updater.js'
-import { authorizeConsole, getCookie } from './authz.js'
+import { authorizeConsole, consoleMachineFromReferer, getCookie } from './authz.js'
 import { createAuditRetention } from './audit-retention.js'
 
 // ---------------------------------------------------------------------------
@@ -335,12 +335,19 @@ async function handleBrowserUpgrade(req: any, socket: any, head: Buffer): Promis
     upstreamPath = '/' + segs.slice(2).join('/') + u.search
   } else {
     // Machine-less console paths (the page issues /api/remote.mux etc. as
-    // absolute URLs with no machineId): route to the session's bound machine
-    // first, then the single-node passthrough. Raw header parse accepts either
-    // cookie name (__Host- on TLS, plain on http dev).
+    // absolute URLs with no machineId): route to the console page named by
+    // Referer first, then the session's bound machine, then the single-node
+    // passthrough. Note browsers do not send Referer on a WebSocket upgrade;
+    // the injected console scope script prefixes WS URLs with the console's
+    // machineId so live/reconnecting sockets normally take the path branch
+    // above. Raw header parse accepts either cookie name (__Host- on TLS,
+    // plain on http dev).
     const bound =
       getCookie(req.headers.cookie, SESSION_COOKIE_HOST) ?? getCookie(req.headers.cookie, SESSION_COOKIE)
-    machineId = (bound ? auth.sessions.machineOf(bound) : undefined) ?? registry.singleNodeId()
+    machineId =
+      consoleMachineFromReferer(req.headers.referer) ??
+      (bound ? auth.sessions.machineOf(bound) : undefined) ??
+      registry.singleNodeId()
     upstreamPath = u.pathname + u.search
   }
   if (!machineId) {

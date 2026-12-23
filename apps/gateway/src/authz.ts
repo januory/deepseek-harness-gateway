@@ -34,6 +34,23 @@ export async function authorizeConsole(
   return { allowed: true, status: 200 }
 }
 
+/**
+ * Parse the console machine id out of a browser `Referer` URL
+ * (`https://gateway/console/<machineId>/...`). Returns undefined for missing,
+ * malformed or non-console referers so callers fall back to session binding.
+ */
+export function consoleMachineFromReferer(referer: string | undefined): string | undefined {
+  if (!referer) return undefined
+  try {
+    const u = new URL(referer)
+    const m = /^\/console\/([^/]+)(?:\/|$)/.exec(u.pathname)
+    if (!m) return undefined
+    return decodeURIComponent(m[1])
+  } catch {
+    return undefined
+  }
+}
+
 /** Extract a cookie value from a raw `Cookie` header (opaque tokens, no quoting). */
 export function getCookie(header: string | undefined, name: string): string | undefined {
   if (!header) return undefined

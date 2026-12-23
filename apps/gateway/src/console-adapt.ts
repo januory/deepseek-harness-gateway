@@ -33,6 +33,9 @@ const INJECT_MARKER = 'dsh-gw-mobile-adapt'
 /** Marker for the transport-ownership injection (also proxy-chain guarded). */
 const TRANSPORT_MARKER = 'dsh-gw-transport-owner'
 
+/** Marker for the console machine-scope injection (also proxy-chain guarded). */
+const SCOPE_MARKER = 'dsh-gw-console-scope'
+
 /**
  * Insert one injection payload before </head> (falling back to </body> or
  * document end), shared by every console-HTML injection.
@@ -69,6 +72,102 @@ export function injectTransportOwnership(html: string): string {
     `</` + `script>`
   return insertBeforeHeadEnd(html, payload)
 }
+
+/**
+ * Scope machine-less requests issued by a relayed console page to the machine
+ * in its own URL (`/console/<machineId>/...`).
+ *
+ * The official dsh web builds its fetch/XHR/WebSocket URLs from
+ * `location.origin`, so they are absolute paths without a machineId. The
+ * gateway can guess from `Referer` for HTTP, but browsers do not send a
+ * Referer on a WebSocket upgrade, and a session-level binding is shared by
+ * every tab in the browser (opening machine B silently rewired machine A's
+ * later requests and WS reconnects to B). This script wraps those three APIs
+ * before the app boots and prefixes same-origin paths with the console's own
+ * `/console/<machineId>` segment, which the gateway already strips on the way
+ * to the node. Requests already carrying the prefix or going to another origin
+ * are left untouched.
+ * @param html - the upstream index document (UTF-8 text).
+ * @returns the document with the scope script inserted before </head> (or </body>).
+ */
+export function injectConsoleScope(html: string): string {
+  if (html.includes(SCOPE_MARKER)) return html
+  const payload =
+    `<!-- ${SCOPE_MARKER} -->` +
+    `<script id="${SCOPE_MARKER}-js">` +
+    SCOPE_JS +
+    `</` + `script>`
+  return insertBeforeHeadEnd(html, payload)
+}
+
+const SCOPE_JS = `
+(function () {
+  var match = new RegExp('^/console/([^/]+)(?:/|$)').exec(location.pathname)
+  if (!match) return
+  var prefix = '/console/' + match[1]
+  function within(pathname) {
+    return pathname === prefix || pathname.indexOf(prefix + '/') === 0
+  }
+  function scoped(raw) {
+    try {
+      var abs = new URL(String(raw), location.href)
+      var proto = abs.protocol
+      if (abs.host !== location.host) return null
+      if (proto !== 'http:' && proto !== 'https:' && proto !== 'ws:' && proto !== 'wss:') return null
+      if (within(abs.pathname)) return null
+      return abs
+    } catch (e) { return null }
+  }
+  function scopedHref(raw, ws) {
+    var abs = scoped(raw)
+    if (abs === null) return null
+    if (ws) abs.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    abs.pathname = prefix + abs.pathname
+    return abs.href
+  }
+  var NativeWS = window.WebSocket
+  if (typeof NativeWS === 'function') {
+    var ScopedWS = function (url, protocols) {
+      var next = scopedHref(url, true)
+      if (next !== null) url = next
+      return protocols === undefined ? new NativeWS(url) : new NativeWS(url, protocols)
+    }
+    ScopedWS.prototype = NativeWS.prototype
+    ScopedWS.CONNECTING = NativeWS.CONNECTING
+    ScopedWS.OPEN = NativeWS.OPEN
+    ScopedWS.CLOSING = NativeWS.CLOSING
+    ScopedWS.CLOSED = NativeWS.CLOSED
+    window.WebSocket = ScopedWS
+  }
+  if (typeof window.fetch === 'function') {
+    var nativeFetch = window.fetch
+    window.fetch = function (input, init) {
+      try {
+        if (typeof input === 'string' || (typeof URL === 'function' && input instanceof URL)) {
+          var next = scopedHref(input, false)
+          if (next !== null) input = next
+        } else if (typeof Request === 'function' && input instanceof Request) {
+          var reqNext = scopedHref(input.url, false)
+          if (reqNext !== null) input = new Request(reqNext, input)
+        }
+      } catch (e) {}
+      return nativeFetch.call(this, input, init)
+    }
+  }
+  var XHR = window.XMLHttpRequest
+  if (XHR && XHR.prototype && typeof XHR.prototype.open === 'function') {
+    var nativeOpen = XHR.prototype.open
+    XHR.prototype.open = function (method, url) {
+      var args = Array.prototype.slice.call(arguments)
+      try {
+        var next = scopedHref(url, false)
+        if (next !== null) args[1] = next
+      } catch (e) {}
+      return nativeOpen.apply(this, args)
+    }
+  }
+})()
+`
 
 /**
  * Inject the mobile-adapt layer into one relayed console HTML document.

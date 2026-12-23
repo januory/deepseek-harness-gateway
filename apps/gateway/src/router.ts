@@ -6,9 +6,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { IStore } from 'dsh-gateway-store'
 import type { NodeRegistry } from './nodes.js'
-import { authorizeConsole } from './authz.js'
+import { authorizeConsole, consoleMachineFromReferer } from './authz.js'
 import { readSessionToken, type Auth } from './auth.js'
-import { CONSOLE_ADAPT_ENABLED, injectMobileAdapt, injectTransportOwnership } from './console-adapt.js'
+import { CONSOLE_ADAPT_ENABLED, injectConsoleScope, injectMobileAdapt, injectTransportOwnership } from './console-adapt.js'
 
 const FORWARD_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'] as const
 const DROP_HEADERS = new Set([
@@ -155,10 +155,14 @@ export function relayHttp(
               out['cache-control'] = 'no-store'
               delete out.etag
               delete out['last-modified']
+              // Machine-less asset/document requests from the console page are
+              // routed by their Referer when no machine-scoped URL is present.
+              out['referrer-policy'] = 'same-origin'
             }
             const withTransport = injectTransportOwnership(htmlBuf)
+            const withScope = injectConsoleScope(withTransport)
             const bodyText = CONSOLE_ADAPT_ENABLED
-              ? injectMobileAdapt(withTransport, {
+              ? injectMobileAdapt(withScope, {
                   marker: upstreamPath.includes('mark=1'),
                   css: !upstreamPath.includes('gwNoCss=1'),
                   js: !upstreamPath.includes('gwNoJs=1'),
@@ -204,20 +208,30 @@ export function registerRouter(app: FastifyInstance, registry: NodeRegistry, sto
       return token ? auth.sessions.machineOf(token) : undefined
     }
 
+    /**
+     * Which machine a machine-less path belongs to: the console page named by
+     * Referer (when the browser sent one — per-tab, so tabs cannot fight),
+     * then the session binding, then the single-node passthrough.
+     */
+    const resolveMachine = (req: FastifyRequest): string | undefined =>
+      consoleMachineFromReferer(req.headers.referer) ?? sessionMachine(req) ?? registry.singleNodeId()
+
     const consoleAuthz = async (req: FastifyRequest, reply: FastifyReply) => {
       const machineId = (req.params as any).machineId as string
       const res = await authorizeConsole(store, req.user, machineId)
       if (!res.allowed) return reply.code(res.status).send({ error: res.error, heldBy: res.heldBy })
-      // Bind this session to the machine whose console it just opened. The
-      // relayed page then issues its /api, /plugins, /assets and WebSocket
-      // requests as machine-less absolute paths; those are routed to this
-      // machine by the /* passthrough below (and the WS upgrade in main.ts).
+      // Bind this session to the console page it just opened. Only the document
+      // load rebinds — subresource/API requests carrying the same console path
+      // must not reset the fallback binding opened by another tab. Machine-less
+      // requests are routed by Referer/scoped /console/<id> paths first; the
+      // binding is only the last fallback before singleNodeId().
+      const wildcard = (req.params as any)['*']
       const token = readSessionToken(req.cookies)
-      if (token) auth.sessions.bindMachine(token, machineId)
+      if (token && req.method === 'GET' && !wildcard) auth.sessions.bindMachine(token, machineId)
     }
 
     const singleNodeAuthz = async (req: FastifyRequest, reply: FastifyReply) => {
-      const mid = sessionMachine(req) ?? registry.singleNodeId()
+      const mid = resolveMachine(req)
       if (!mid) return reply.code(503).send({ error: 'no connected node' })
       const res = await authorizeConsole(store, req.user, mid)
       if (!res.allowed) return reply.code(res.status).send({ error: res.error, heldBy: res.heldBy })
@@ -249,7 +263,7 @@ export function registerRouter(app: FastifyInstance, registry: NodeRegistry, sto
         url: '/*',
         preHandler: singleNodeAuthz,
         handler: async (req, reply) => {
-          const mid = sessionMachine(req) ?? registry.singleNodeId()
+          const mid = resolveMachine(req)
           if (!mid) return reply.code(503).send({ error: 'no connected node' })
           await relayHttp(registry, mid, req, reply, req.raw.url ?? '/')
         },
