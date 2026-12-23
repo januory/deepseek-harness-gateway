@@ -213,19 +213,10 @@ h3 {
 }
 
 .sidebar__brand small {
-  display: block;
-  font-weight: 400;
-  color: var(--dsh-ink-secondary);
-  font-size: 11px;
-  margin-top: 2px;
-}
-
-.sidebar__version {
-  display: block;
-  margin-top: 6px;
-  font-size: 11px;
+  margin-left: 6px;
   font-weight: 500;
   color: var(--dsh-ink-tertiary);
+  font-size: 11px;
 }
 
 .sidebar__github {

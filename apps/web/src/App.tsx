@@ -61,9 +61,7 @@ function Shell({ me, onLogout }: { me: PublicUser; onLogout: () => void }) {
       {!consoleMachine ? (
         <aside className={`sidebar ${navOpen ? 'sidebar--open' : ''}`}>
           <div className="sidebar__brand">
-            DSH-Gateway
-            <small>Deepseek-Harness 网关</small>
-            {appVersion ? <span className="sidebar__version">v{appVersion}</span> : null}
+            DSH-Gateway{appVersion ? <small>v{appVersion}</small> : null}
           <a
             className="sidebar__github"
             href="https://github.com/januory/deepseek-harness-gateway"
